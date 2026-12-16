@@ -44,7 +44,7 @@ Clock within 5 minutes of the DC. No domain join; a keytab for a service account
 | Backend | `adcs` against a real AD CS | `cargo test -- --ignored` with `ADCS_*` set |
 | API | HTTP contract with a fake `CaBackend` | `cargo test` |
 | Properties | proptest round-trips, decode never panics | `cargo test` |
-| Proofs | Kani: decoders never panic or read out of bounds | `cargo kani` in `crates/msrpc` |
+| Proofs | Kani: header decode never panics; auth-trailer split stays inside the fragment | `cargo kani` in `crates/msrpc` |
 | Fuzz | libFuzzer on every decoder | `cargo +nightly fuzz run pdu_decode` in `crates/msrpc/fuzz` |
 
 ## Build order
