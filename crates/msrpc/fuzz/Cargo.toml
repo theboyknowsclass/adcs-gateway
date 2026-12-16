@@ -1,0 +1,19 @@
+[package]
+name = "msrpc-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+msrpc = { path = ".." }
+
+[[bin]]
+name = "pdu_decode"
+path = "fuzz_targets/pdu_decode.rs"
+test = false
+doc = false
+bench = false

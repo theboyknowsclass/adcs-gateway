@@ -36,7 +36,9 @@ pub enum RevocationReason {
 pub enum IssueOutcome {
     Issued(Certificate),
     /// The CA queued the request for manual approval.
-    Pending { request_id: u32 },
+    Pending {
+        request_id: u32,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -52,7 +54,10 @@ pub enum CaError {
 }
 
 pub trait CaBackend: Send + Sync {
-    fn issue(&self, request: IssueRequest) -> impl Future<Output = Result<IssueOutcome, CaError>> + Send;
+    fn issue(
+        &self,
+        request: IssueRequest,
+    ) -> impl Future<Output = Result<IssueOutcome, CaError>> + Send;
 
     fn revoke(
         &self,

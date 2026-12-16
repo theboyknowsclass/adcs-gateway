@@ -12,7 +12,10 @@ fn uuid_wire_form_is_little_endian_for_first_three_fields() {
     let u: Uuid = NDR.parse().unwrap();
     assert_eq!(
         u.to_wire(),
-        [0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60]
+        [
+            0x04, 0x5d, 0x88, 0x8a, 0xeb, 0x1c, 0xc9, 0x11, 0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10,
+            0x48, 0x60
+        ]
     );
     assert_eq!(Uuid::from_wire(&u.to_wire()), u);
     assert_eq!(u.to_string(), NDR);
@@ -21,7 +24,11 @@ fn uuid_wire_form_is_little_endian_for_first_three_fields() {
 #[test]
 fn uuid_rejects_malformed_text() {
     assert!("not-a-uuid".parse::<Uuid>().is_err());
-    assert!("8a885d04-1ceb-11c9-9fe8-08002b10486".parse::<Uuid>().is_err());
+    assert!(
+        "8a885d04-1ceb-11c9-9fe8-08002b10486"
+            .parse::<Uuid>()
+            .is_err()
+    );
 }
 
 #[test]
@@ -46,13 +53,22 @@ fn header_decode_rejects_short_buffer_wrong_version_and_big_endian() {
 
     let mut bad_version = [5, 0, 11, 3, 0x10, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
     bad_version[0] = 4;
-    assert_eq!(Header::decode(&bad_version), Err(DecodeError::UnsupportedVersion(4, 0)));
+    assert_eq!(
+        Header::decode(&bad_version),
+        Err(DecodeError::UnsupportedVersion(4, 0))
+    );
 
     let big_endian = [5, 0, 11, 3, 0x00, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 1];
-    assert_eq!(Header::decode(&big_endian), Err(DecodeError::UnsupportedDataRep));
+    assert_eq!(
+        Header::decode(&big_endian),
+        Err(DecodeError::UnsupportedDataRep)
+    );
 
     let unknown_type = [5, 0, 99, 3, 0x10, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0, 0];
-    assert_eq!(Header::decode(&unknown_type), Err(DecodeError::UnknownPacketType(99)));
+    assert_eq!(
+        Header::decode(&unknown_type),
+        Err(DecodeError::UnknownPacketType(99))
+    );
 }
 
 #[test]
@@ -85,7 +101,10 @@ fn bind_for_icertpassage_over_ndr_matches_wire_layout() {
     // context id 0, one transfer syntax, reserved
     assert_eq!(&bytes[28..32], &[0, 0, 1, 0]);
     // abstract syntax: ICertPassage v0.0
-    assert_eq!(&bytes[32..48], &Uuid::parse_str(ICERT_PASSAGE).unwrap().to_wire());
+    assert_eq!(
+        &bytes[32..48],
+        &Uuid::parse_str(ICERT_PASSAGE).unwrap().to_wire()
+    );
     assert_eq!(&bytes[48..52], &[0, 0, 0, 0]);
     // transfer syntax: NDR v2.0
     assert_eq!(&bytes[52..68], &Uuid::parse_str(NDR).unwrap().to_wire());

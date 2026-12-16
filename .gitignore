@@ -1,1 +1,4 @@
 /target
+crates/msrpc/fuzz/target
+crates/msrpc/fuzz/corpus
+crates/msrpc/fuzz/artifacts

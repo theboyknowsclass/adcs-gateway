@@ -41,7 +41,11 @@ fn bind_ack_reports_assoc_group_and_accepted_syntax() {
     assert_eq!(ack.secondary_address, "135");
     assert_eq!(
         ack.results,
-        vec![BindResult::Accepted(SyntaxId::new(NDR.parse().unwrap(), 2, 0))]
+        vec![BindResult::Accepted(SyntaxId::new(
+            NDR.parse().unwrap(),
+            2,
+            0
+        ))]
     );
 }
 
@@ -50,20 +54,37 @@ fn bind_ack_rejection_carries_reason() {
     let mut b = bind_ack_bytes();
     b[36..38].copy_from_slice(&2u16.to_le_bytes()); // provider rejection
     b[38..40].copy_from_slice(&2u16.to_le_bytes()); // proposed transfer syntaxes not supported
-    let Pdu::BindAck { ack, .. } = Pdu::decode(&b).unwrap() else { panic!() };
-    assert_eq!(ack.results, vec![BindResult::ProviderRejection { reason: 2 }]);
+    let Pdu::BindAck { ack, .. } = Pdu::decode(&b).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        ack.results,
+        vec![BindResult::ProviderRejection { reason: 2 }]
+    );
 }
 
 #[test]
 fn bind_nak_reports_reason() {
     let mut b = header(13, 18, 0, 1);
     b.extend_from_slice(&4u16.to_le_bytes()); // protocol version not supported
-    assert_eq!(Pdu::decode(&b).unwrap(), Pdu::BindNak { call_id: 1, reason: 4 });
+    assert_eq!(
+        Pdu::decode(&b).unwrap(),
+        Pdu::BindNak {
+            call_id: 1,
+            reason: 4
+        }
+    );
 }
 
 #[test]
 fn request_encodes_alloc_hint_context_opnum_and_stub() {
-    let req = Request { call_id: 7, context_id: 0, opnum: 0, object: None, stub: vec![0xaa; 10] };
+    let req = Request {
+        call_id: 7,
+        context_id: 0,
+        opnum: 0,
+        object: None,
+        stub: vec![0xaa; 10],
+    };
     let bytes = req.encode();
     assert_eq!(bytes.len(), 24 + 10);
     let h = Header::decode(&bytes).unwrap();
@@ -78,7 +99,13 @@ fn request_encodes_alloc_hint_context_opnum_and_stub() {
 #[test]
 fn request_with_object_uuid_sets_flag_and_carries_uuid() {
     let object: Uuid = "00000000-0000-0000-c000-000000000046".parse().unwrap();
-    let req = Request { call_id: 1, context_id: 1, opnum: 3, object: Some(object), stub: vec![] };
+    let req = Request {
+        call_id: 1,
+        context_id: 1,
+        opnum: 3,
+        object: Some(object),
+        stub: vec![],
+    };
     let bytes = req.encode();
     let h = Header::decode(&bytes).unwrap();
     assert!(h.flags.contains(PfcFlags::OBJECT_UUID));
@@ -93,7 +120,12 @@ fn response_returns_stub_data() {
     b.extend_from_slice(&[1, 2, 3, 4]);
     assert_eq!(
         Pdu::decode(&b).unwrap(),
-        Pdu::Response { call_id: 7, context_id: 0, stub: vec![1, 2, 3, 4], auth: None }
+        Pdu::Response {
+            call_id: 7,
+            context_id: 0,
+            stub: vec![1, 2, 3, 4],
+            auth: None
+        }
     );
 }
 
@@ -105,11 +137,18 @@ fn response_with_auth_trailer_separates_stub_padding_and_token() {
     b.extend_from_slice(&[9, 9, 9, 0xff]);
     b.extend_from_slice(&[16, 6, 1, 0, 0x2a, 0, 0, 0]); // kerberos, privacy, 1 pad, ctx 42
     b.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
-    let Pdu::Response { stub, auth, .. } = Pdu::decode(&b).unwrap() else { panic!() };
+    let Pdu::Response { stub, auth, .. } = Pdu::decode(&b).unwrap() else {
+        panic!()
+    };
     assert_eq!(stub, vec![9, 9, 9]);
     assert_eq!(
         auth,
-        Some(AuthTrailer { auth_type: 16, auth_level: 6, context_id: 42, token: vec![0xde, 0xad, 0xbe, 0xef] })
+        Some(AuthTrailer {
+            auth_type: 16,
+            auth_level: 6,
+            context_id: 42,
+            token: vec![0xde, 0xad, 0xbe, 0xef]
+        })
     );
 }
 
@@ -119,7 +158,13 @@ fn fault_reports_status() {
     b.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0]);
     b.extend_from_slice(&5u32.to_le_bytes()); // access denied
     b.extend_from_slice(&[0, 0, 0, 0]);
-    assert_eq!(Pdu::decode(&b).unwrap(), Pdu::Fault { call_id: 7, status: 5 });
+    assert_eq!(
+        Pdu::decode(&b).unwrap(),
+        Pdu::Fault {
+            call_id: 7,
+            status: 5
+        }
+    );
 }
 
 #[test]

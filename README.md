@@ -36,13 +36,16 @@ Clock within 5 minutes of the DC. No domain join; a keytab for a service account
 | `ADCS_TEMPLATE` | `DeviceAuth` |
 | `KRB5_KEYTAB` | `/run/secrets/adcs-gateway.keytab` |
 
-## Tests
+## Tests and verification
 
 | Level | What | Runs |
 |---|---|---|
 | Wire | PDU/NDR bytes against spec layouts (C706, MS-RPCE) | `cargo test` |
 | Backend | `adcs` against a real AD CS | `cargo test -- --ignored` with `ADCS_*` set |
 | API | HTTP contract with a fake `CaBackend` | `cargo test` |
+| Properties | proptest round-trips, decode never panics | `cargo test` |
+| Proofs | Kani: decoders never panic or read out of bounds | `cargo kani` in `crates/msrpc` |
+| Fuzz | libFuzzer on every decoder | `cargo +nightly fuzz run pdu_decode` in `crates/msrpc/fuzz` |
 
 ## Build order
 

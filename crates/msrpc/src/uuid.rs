@@ -54,9 +54,7 @@ impl FromStr for Uuid {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let parts: Vec<&str> = s.split('-').collect();
         let lengths = [8, 4, 4, 4, 12];
-        if parts.len() != lengths.len()
-            || parts.iter().zip(lengths).any(|(p, n)| p.len() != n)
-        {
+        if parts.len() != lengths.len() || parts.iter().zip(lengths).any(|(p, n)| p.len() != n) {
             return Err(ParseUuidError);
         }
         let hex = |t: &str| u64::from_str_radix(t, 16).map_err(|_| ParseUuidError);
