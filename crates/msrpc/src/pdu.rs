@@ -92,6 +92,8 @@ pub enum DecodeError {
     UnsupportedVersion(u8, u8),
     UnsupportedDataRep,
     UnknownPacketType(u8),
+    UnexpectedPacketType(PacketType),
+    Malformed(&'static str),
 }
 
 impl std::fmt::Display for DecodeError {
@@ -101,6 +103,8 @@ impl std::fmt::Display for DecodeError {
             Self::UnsupportedVersion(major, minor) => write!(f, "unsupported RPC version {major}.{minor}"),
             Self::UnsupportedDataRep => f.write_str("only little-endian ASCII IEEE data representation is supported"),
             Self::UnknownPacketType(code) => write!(f, "unknown packet type {code}"),
+            Self::UnexpectedPacketType(ptype) => write!(f, "unexpected {ptype:?} PDU from server"),
+            Self::Malformed(field) => write!(f, "malformed {field}"),
         }
     }
 }
@@ -213,4 +217,214 @@ impl Bind {
         out.extend_from_slice(&body);
         out
     }
+}
+
+const REQUEST_FIELDS_LEN: usize = 8;
+const SEC_TRAILER_LEN: usize = 8;
+
+/// A call to `opnum` on presentation context `context_id`, unauthenticated
+/// (the security layer appends the auth trailer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    pub call_id: u32,
+    pub context_id: u16,
+    pub opnum: u16,
+    pub object: Option<Uuid>,
+    pub stub: Vec<u8>,
+}
+
+impl Request {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut body = Vec::with_capacity(REQUEST_FIELDS_LEN + 16 + self.stub.len());
+        body.extend_from_slice(&u32::try_from(self.stub.len()).expect("stub fits in u32").to_le_bytes());
+        body.extend_from_slice(&self.context_id.to_le_bytes());
+        body.extend_from_slice(&self.opnum.to_le_bytes());
+        let mut flags = PfcFlags::FIRST_FRAG | PfcFlags::LAST_FRAG;
+        if let Some(object) = &self.object {
+            flags = flags | PfcFlags::OBJECT_UUID;
+            body.extend_from_slice(&object.to_wire());
+        }
+        body.extend_from_slice(&self.stub);
+
+        let header = Header {
+            ptype: PacketType::Request,
+            flags,
+            frag_length: u16::try_from(HEADER_LEN + body.len()).expect("request fits in one fragment"),
+            auth_length: 0,
+            call_id: self.call_id,
+        };
+        let mut out = header.encode().to_vec();
+        out.extend_from_slice(&body);
+        out
+    }
+}
+
+/// sec_trailer plus auth token (MS-RPCE 2.2.2.11).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthTrailer {
+    pub auth_type: u8,
+    pub auth_level: u8,
+    pub context_id: u32,
+    pub token: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindResult {
+    Accepted(SyntaxId),
+    UserRejection { reason: u16 },
+    ProviderRejection { reason: u16 },
+    /// Bind-time feature negotiation acknowledgement (MS-RPCE 3.3.1.5.3).
+    NegotiateAck { features: u16 },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindAck {
+    pub max_xmit_frag: u16,
+    pub max_recv_frag: u16,
+    pub assoc_group_id: u32,
+    pub secondary_address: String,
+    pub results: Vec<BindResult>,
+}
+
+/// PDUs a client receives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pdu {
+    BindAck { call_id: u32, ack: BindAck, auth: Option<AuthTrailer> },
+    BindNak { call_id: u32, reason: u16 },
+    Response { call_id: u32, context_id: u16, stub: Vec<u8>, auth: Option<AuthTrailer> },
+    Fault { call_id: u32, status: u32 },
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn new(bytes: &'a [u8], pos: usize) -> Self {
+        Self { bytes, pos }
+    }
+
+    fn take(&mut self, n: usize, field: &'static str) -> Result<&'a [u8], DecodeError> {
+        let end = self.pos.checked_add(n).ok_or(DecodeError::Malformed(field))?;
+        let out = self.bytes.get(self.pos..end).ok_or(DecodeError::Malformed(field))?;
+        self.pos = end;
+        Ok(out)
+    }
+
+    fn u8(&mut self, field: &'static str) -> Result<u8, DecodeError> {
+        Ok(self.take(1, field)?[0])
+    }
+
+    fn u16(&mut self, field: &'static str) -> Result<u16, DecodeError> {
+        let b = self.take(2, field)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+
+    fn u32(&mut self, field: &'static str) -> Result<u32, DecodeError> {
+        let b = self.take(4, field)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn align(&mut self, to: usize) {
+        self.pos = self.pos.next_multiple_of(to);
+    }
+
+    fn syntax_id(&mut self, field: &'static str) -> Result<SyntaxId, DecodeError> {
+        let uuid: [u8; 16] = self.take(16, field)?.try_into().map_err(|_| DecodeError::Malformed(field))?;
+        Ok(SyntaxId::new(Uuid::from_wire(&uuid), self.u16(field)?, self.u16(field)?))
+    }
+}
+
+impl Pdu {
+    /// Decodes one complete fragment. `bytes` may hold more data after it.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let header = Header::decode(bytes)?;
+        let frag = bytes.get(..usize::from(header.frag_length)).ok_or(DecodeError::Truncated)?;
+        if frag.len() < HEADER_LEN {
+            return Err(DecodeError::Malformed("frag_length"));
+        }
+        let (body_end, auth) = split_auth(frag, header.auth_length)?;
+        let body = &frag[..body_end];
+        let call_id = header.call_id;
+
+        match header.ptype {
+            PacketType::BindAck | PacketType::AlterContextResp => {
+                Ok(Self::BindAck { call_id, ack: decode_bind_ack(body)?, auth })
+            }
+            PacketType::BindNak => {
+                let mut r = Reader::new(body, HEADER_LEN);
+                Ok(Self::BindNak { call_id, reason: r.u16("bind_nak reason")? })
+            }
+            PacketType::Response => {
+                let mut r = Reader::new(body, HEADER_LEN);
+                let _alloc_hint = r.u32("alloc_hint")?;
+                let context_id = r.u16("p_cont_id")?;
+                let _cancel_count = r.u8("cancel_count")?;
+                let _reserved = r.u8("reserved")?;
+                let stub = body.get(r.pos..).ok_or(DecodeError::Malformed("stub"))?.to_vec();
+                Ok(Self::Response { call_id, context_id, stub, auth })
+            }
+            PacketType::Fault => {
+                let mut r = Reader::new(body, HEADER_LEN);
+                r.take(REQUEST_FIELDS_LEN, "fault fields")?;
+                Ok(Self::Fault { call_id, status: r.u32("fault status")? })
+            }
+            other => Err(DecodeError::UnexpectedPacketType(other)),
+        }
+    }
+}
+
+/// Returns where the body (stub without auth padding) ends, and the auth trailer if any.
+fn split_auth(frag: &[u8], auth_length: u16) -> Result<(usize, Option<AuthTrailer>), DecodeError> {
+    if auth_length == 0 {
+        return Ok((frag.len(), None));
+    }
+    let token_start = frag
+        .len()
+        .checked_sub(usize::from(auth_length))
+        .ok_or(DecodeError::Malformed("auth trailer"))?;
+    let trailer_start = token_start
+        .checked_sub(SEC_TRAILER_LEN)
+        .filter(|start| *start >= HEADER_LEN)
+        .ok_or(DecodeError::Malformed("auth trailer"))?;
+    let t = &frag[trailer_start..token_start];
+    let pad = usize::from(t[2]);
+    let body_end = trailer_start.checked_sub(pad).filter(|end| *end >= HEADER_LEN).ok_or(DecodeError::Malformed("auth padding"))?;
+    Ok((
+        body_end,
+        Some(AuthTrailer {
+            auth_type: t[0],
+            auth_level: t[1],
+            context_id: u32::from_le_bytes([t[4], t[5], t[6], t[7]]),
+            token: frag[token_start..].to_vec(),
+        }),
+    ))
+}
+
+fn decode_bind_ack(body: &[u8]) -> Result<BindAck, DecodeError> {
+    let mut r = Reader::new(body, HEADER_LEN);
+    let max_xmit_frag = r.u16("max_xmit_frag")?;
+    let max_recv_frag = r.u16("max_recv_frag")?;
+    let assoc_group_id = r.u32("assoc_group_id")?;
+    let addr_len = usize::from(r.u16("sec_addr length")?);
+    let addr = r.take(addr_len, "sec_addr")?;
+    let secondary_address = String::from_utf8_lossy(addr.strip_suffix(&[0]).unwrap_or(addr)).into_owned();
+    r.align(4);
+    let n_results = r.u8("n_results")?;
+    r.take(3, "result list padding")?;
+    let mut results = Vec::with_capacity(usize::from(n_results));
+    for _ in 0..n_results {
+        let result = r.u16("result")?;
+        let reason = r.u16("reason")?;
+        let syntax = r.syntax_id("transfer_syntax")?;
+        results.push(match result {
+            0 => BindResult::Accepted(syntax),
+            1 => BindResult::UserRejection { reason },
+            2 => BindResult::ProviderRejection { reason },
+            3 => BindResult::NegotiateAck { features: reason },
+            _ => return Err(DecodeError::Malformed("bind result")),
+        });
+    }
+    Ok(BindAck { max_xmit_frag, max_recv_frag, assoc_group_id, secondary_address, results })
 }
